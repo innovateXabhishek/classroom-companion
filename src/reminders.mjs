@@ -45,7 +45,7 @@ export function reminderWorker(domain, model, transport) {
       const key = `reminder:${row.id}:${row.version}:${kind}`;
       if (get('SELECT 1 FROM reminder_keys WHERE key=?',key)) continue;
       if (get(`SELECT 1 FROM outbox WHERE work_id=? AND kind='reminder' AND dropped_at IS NULL
-        AND (sent_at IS NULL OR sent_at>?)`,row.id,now()-18*HOUR)) continue;
+        AND ((sent_at IS NULL AND version=?) OR sent_at>?)`,row.id,row.version,now()-18*HOUR)) continue;
       picks.push({row,kind,key});
     }
     const language = Object.fromEntries(await Promise.all([...new Set(picks.map(p=>p.kind))]
@@ -119,6 +119,7 @@ export function reminderWorker(domain, model, transport) {
   }
   async function manual(actor,classId) {
     const cls = domain.classroom(actor,classId);
+    await deliver();
     const queued = await schedule(cls.id);
     await deliver();
     return {queued, day:localDay(now()), quiet:quietUntil(now())>now()};

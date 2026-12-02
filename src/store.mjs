@@ -69,6 +69,9 @@ export function openStore(path) {
     CREATE TABLE IF NOT EXISTS reminder_keys (
       key TEXT PRIMARY KEY, work_id INTEGER NOT NULL REFERENCES work, reason TEXT NOT NULL, created INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS request_keys (
+      key TEXT PRIMARY KEY, fingerprint TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS operations (
       key TEXT PRIMARY KEY, result TEXT NOT NULL
     );

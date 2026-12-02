@@ -48,17 +48,23 @@ async function jsonBody(req,max = 24000) {
   } catch {}
   throw new Problem(400,'Send a valid JSON object.');
 }
-function mutationKey(req,actor,route,body) {
+function mutationKey(store,req,actor,route,body) {
   const id = req.headers['idempotency-key'];
   check(typeof id==='string' && /^[a-zA-Z0-9_-]{16,96}$/.test(id),400,'An idempotency key is required.');
   const checksum = createHash('sha256').update(JSON.stringify(body)).digest('hex');
-  return `web:${actor}:${route}:${id}:${checksum}`;
+  const key = `web:${actor}:${route}:${id}`;
+  const recorded = store.get('SELECT fingerprint FROM request_keys WHERE key=?',key);
+  check(!recorded || recorded.fingerprint===checksum,409,'This request key already belongs to a different action.');
+  if (!recorded) store.run('INSERT OR IGNORE INTO request_keys VALUES (?,?)',key,checksum);
+  return key;
 }
 
 export function createApplication({env = process.env, store = openStore(env.DB_PATH || './data/classroom.sqlite'),
   clock, completion, transport = env.TELEGRAM_BOT_TOKEN ? telegramTransport(env.TELEGRAM_BOT_TOKEN) : null,
   log, demo = null} = {}) {
   const appUrl = env.APP_URL || '';
+  check(!appUrl || (appUrl.startsWith('https://') && new URL(appUrl).origin===appUrl),500,
+    'APP_URL must be a public HTTPS origin without a trailing slash.');
   const domain = createDomain(store,{clock,appUrl,log});
   const model = languageAdapter(domain,{env,completion});
   const bridge = transport || {send:()=>{throw Error('telegram_not_configured');}};
@@ -107,7 +113,7 @@ export function createApplication({env = process.env, store = openStore(env.DB_P
     const telegramId = identify(req);
     if (path==='/link' && method==='POST') {
       const body = await jsonBody(req);
-      const result = domain.link(telegramId,body.code,mutationKey(req,telegramId,path,body));
+      const result = domain.link(telegramId,body.code,mutationKey(store,req,telegramId,path,body));
       outbox();
       return result;
     }
@@ -126,7 +132,7 @@ export function createApplication({env = process.env, store = openStore(env.DB_P
     if (path==='/operations' && method==='GET') return {classes:domain.operations(actor),teachers:domain.teachers(actor)};
     if (path==='/classes' && method==='POST') {
       const body = await jsonBody(req);
-      return domain.createClass(actor,body,mutationKey(req,actor.id,path,body));
+      return domain.createClass(actor,body,mutationKey(store,req,actor.id,path,body));
     }
     const classMatch = path.match(classPath);
     if (classMatch) {
@@ -135,7 +141,7 @@ export function createApplication({env = process.env, store = openStore(env.DB_P
       if (action==='pulse' && method==='GET') return {text:await bot.summarize(actor,domain.classroom(actor,id))};
       if (method==='POST') {
         const body = await jsonBody(req);
-        const key = mutationKey(req,actor.id,path,body);
+        const key = mutationKey(store,req,actor.id,path,body);
         if (action==='teachers') return domain.assignTeacher(actor,id,body.teacherId,key);
         if (action==='invites') return domain.invite(actor,id,body,key);
         domain.classroom(actor,id);
@@ -153,7 +159,7 @@ export function createApplication({env = process.env, store = openStore(env.DB_P
       const body = await jsonBody(req);
       const due = body.due !== undefined || body.deadlineLocal ? resolveDue(body) : undefined;
       check(due!==null,400,'Enter a valid future deadline in IST.');
-      const result = domain.revise(actor,assignmentMatch[1],{...body,due},mutationKey(req,actor.id,path,body));
+      const result = domain.revise(actor,assignmentMatch[1],{...body,due},mutationKey(store,req,actor.id,path,body));
       outbox();
       return result;
     }
@@ -163,7 +169,7 @@ export function createApplication({env = process.env, store = openStore(env.DB_P
       if (!action && method==='GET') return domain.workDetail(actor,id,url.searchParams.get('as'));
       if (method==='POST') {
         const body = await jsonBody(req,action==='submit'?MAX_JSON:24000);
-        const key = mutationKey(req,actor.id,path,body);
+        const key = mutationKey(store,req,actor.id,path,body);
         if (action==='feedback') {
           const result = domain.review(actor,id,body,key);
           outbox();

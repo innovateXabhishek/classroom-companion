@@ -225,13 +225,13 @@ export function createDomain(store, {clock = Date.now, appUrl = '', log = consol
       const latest = get('SELECT id FROM submissions WHERE work_id=? ORDER BY id DESC LIMIT 1',row.id);
       check(!row.cancelled && row.status === 'submitted' && latest?.id === Number(body.submissionId),409,
         'Refresh and review the latest submitted work.');
-      const id = Number(run(`INSERT INTO feedback(work_id,submission_id,teacher_id,body,verdict,created)
+      const feedbackId = Number(run(`INSERT INTO feedback(work_id,submission_id,teacher_id,body,verdict,created)
         VALUES (?,?,?,?,?,?)`,row.id,latest.id,actor.id,content,verdict,now()).lastInsertRowid);
       run('UPDATE work SET status=?,changed=? WHERE id=?',verdict,now(),row.id);
-      queue({key:`feedback:${id}`,person:row.student_id,work:row,kind:'feedback',
+      queue({key:`feedback:${feedbackId}`,person:row.student_id,work:row,kind:'feedback',
         text:`Feedback · ${row.title}\n${verdict==='completed'?'Completed':'Revision requested'}\n\n${content}`,student:true});
       activity('feedback_saved',{classId:row.class_id,actorId:actor.id,workId:row.id,assignmentId:row.assignment_id});
-      return {id,status:verdict};
+      return {id:feedbackId,status:verdict};
     });
   }
   function workDetail(actor, id, role) {

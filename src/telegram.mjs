@@ -101,6 +101,7 @@ export function createBot(domain, model, transport, worker, {appUrl = ''} = {}) 
       const result = domain.link(tg,args,key);
       return {text:`You are linked to ${result.className} as ${result.role}.`,markup:miniapp};
     }
+    if (command==='/whoami') return {text:'Your Telegram ID is '+tg+'. Share it only with your school setup lead.'};
     if (!actor) return {text:'This account is not linked. Use /link followed by the invite from your teacher.'};
     if (callback) {
       const [mode,id] = String(callback.data).split(':');

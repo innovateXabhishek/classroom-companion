@@ -19,17 +19,22 @@ let classroom;
 let tab = 'attention';
 let noticeTimer;
 let imageUrls = [];
+const requestKeys = new WeakMap();
 const telegram = window.Telegram?.WebApp;
 const account = ()=>sessionStorage.getItem('classroom.demoAccount') || 'teacher';
 const auth = ()=>demo ? {'X-Demo-Account':account()} : {'X-Telegram-Init-Data':telegram?.initData || ''};
 
-async function api(path,body,method='POST') {
+async function api(path,body,method='POST',form) {
   const headers = {...auth()};
   const options = {method:body===undefined?'GET':method,headers,cache:'no-store'};
   if (body!==undefined) {
     headers['Content-Type'] = 'application/json';
-    headers['Idempotency-Key'] = crypto.randomUUID();
     options.body = JSON.stringify(body);
+    const key = method+' '+path+' '+options.body;
+    const prior = form && requestKeys.get(form);
+    const id = prior?.key===key ? prior.id : crypto.randomUUID();
+    if (form) requestKeys.set(form,{key,id});
+    headers['Idempotency-Key'] = id;
   }
   const result = await fetch('/api'+path,options);
   const data = await result.json();
@@ -62,8 +67,8 @@ function drawHeader() {
     <div><strong>Classroom Companion</strong><small>${escape(session?.school || 'School assignments')}</small></div></div>
     <div class="identity"><span class="avatar" aria-hidden="true">${initials(name)}</span><small>${escape(name)}</small></div></div></div>`
     + (demo ? `<div class="demo-strip"><div class="demo-inner"><label>Demo account
-    <select id="account">${Object.entries(demoNames).map(([key,label])=>`<option value="${key}" ${account()===key?'selected':''}>${escape(label)}</option>`).join('')}</select>
-    </label><a href="/chat">Open Telegram simulator <span aria-hidden="true">↗</span></a></div></div>` : '');
+    <select id="account" aria-label="Demo account">${Object.entries(demoNames).map(([key,label])=>`<option value="${key}" ${account()===key?'selected':''}>${escape(label)}</option>`).join('')}</select>
+    </label><a href="/chat">Open Telegram simulator </a></div></div>` : '');
 }
 function sidebar() {
   const select = (label,action,id,current,detail='') => `<button type="button" data-action="${action}" data-id="${id}" ${current?'aria-current="page"':''}>${escape(label)}
@@ -323,12 +328,13 @@ async function upload(file) {
   });
 }
 async function save(form) {
+  const send=(path,body,method)=>api(path,body,method,form);
   const values=new FormData(form);
   const get=name=>values.get(name);
   const id=form.dataset.id;
   const type=form.dataset.form;
   if (type==='proposal') {
-    const result=await api('/classes/'+classroom+'/proposal',{text:get('text')});
+    const result=await send('/classes/'+classroom+'/proposal',{text:get('text')});
     const hint=$('#proposal-result');
     hint.hidden=false;
     hint.textContent=result.question || 'Review the draft fields and choose who should receive the assignment.';
@@ -339,7 +345,7 @@ async function save(form) {
     return;
   }
   if (type==='interpret') {
-    const result=await api('/work/'+id+'/interpret',{text:get('text')});
+    const result=await send('/work/'+id+'/interpret',{text:get('text')});
     const hint=$('#progress-result');
     hint.hidden=false;
     hint.textContent=result.question || 'Review the suggested status before saving.';
@@ -349,30 +355,30 @@ async function save(form) {
     }
     return;
   }
-  if (type==='link') await api('/link',{code:get('code')});
+  if (type==='link') await send('/link',{code:get('code')});
   else if (type==='publish') {
-    await api('/classes/'+classroom+'/assignments',{title:get('title'),instructions:get('instructions'),
+    await send('/classes/'+classroom+'/assignments',{title:get('title'),instructions:get('instructions'),
       deadlineLocal:get('deadlineLocal'),studentIds:get('audience')==='group'?values.getAll('students').map(Number):undefined});
     tab='assignments';
   } else if (type==='revise') {
     const old=board.assignments.find(a=>a.id===Number(id));
-    await api('/assignments/'+id,{instructions:get('instructions'),deadlineLocal:get('deadlineLocal')!==local(old.due)?get('deadlineLocal'):undefined,
+    await send('/assignments/'+id,{instructions:get('instructions'),deadlineLocal:get('deadlineLocal')!==local(old.due)?get('deadlineLocal'):undefined,
       version:Number(get('version'))},'PATCH');
-  } else if (type==='cancel') await api('/assignments/'+id,{version:Number(get('version')),cancel:true},'PATCH');
-  else if (type==='progress') await api('/work/'+id+'/progress',{status:get('status'),note:get('note')});
+  } else if (type==='cancel') await send('/assignments/'+id,{version:Number(get('version')),cancel:true},'PATCH');
+  else if (type==='progress') await send('/work/'+id+'/progress',{status:get('status'),note:get('note')});
   else if (type==='submit-work') {
-    const result=await api('/work/'+id+'/submit',{body:get('body'),file:await upload(get('file'))});
+    const result=await send('/work/'+id+'/submit',{body:get('body'),file:await upload(get('file'))});
     if (result.duplicate){toast('Your teacher already has this submission.');return;}
-  } else if (type==='feedback') await api('/work/'+id+'/feedback',{body:get('body'),verdict:get('verdict'),submissionId:Number(get('submissionId'))});
+  } else if (type==='feedback') await send('/work/'+id+'/feedback',{body:get('body'),verdict:get('verdict'),submissionId:Number(get('submissionId'))});
   else if (type==='invite'||type==='teacher-invite') {
-    const {code}=await api('/classes/'+(id||classroom)+'/invites',{name:get('name'),role:id?'teacher':'student'});
+    const {code}=await send('/classes/'+(id||classroom)+'/invites',{name:get('name'),role:id?'teacher':'student'});
     await refresh();
     inviteDialog(code);
     return;
   } else if (type==='create-class') {
-    const result=await api('/classes',{name:get('name'),grade:get('grade')});
+    const result=await send('/classes',{name:get('name'),grade:get('grade')});
     if (session.teacher) {classroom=result.id;role='teacher';tab='roster';}
-  } else if (type==='teacher-add') await api('/classes/'+id+'/teachers',{teacherId:Number(get('teacherId'))});
+  } else if (type==='teacher-add') await send('/classes/'+id+'/teachers',{teacherId:Number(get('teacherId'))});
   if ($('#dialog').open) $('#dialog').close();
   await refresh();
   const messages={publish:'Assignment published.',revise:'Assignment updated.',cancel:'Assignment cancelled.',
@@ -388,7 +394,7 @@ document.addEventListener('submit',async e=>{
   if (form.dataset.saving) return;
   form.dataset.saving='true';
   if(submitter)submitter.disabled=true;
-  try {await save(form);}
+  try {await save(form);requestKeys.delete(form);}
   catch(error){toast(error.message);}
   finally {delete form.dataset.saving;if(submitter)submitter.disabled=false;}
 });
@@ -396,8 +402,11 @@ async function init() {
   telegram?.ready();
   telegram?.expand();
   try {
-    const probe=await fetch('/api/demo/config');
-    if(probe.ok){demo=await probe.json();Object.assign(demoNames,demo.accounts);}
+    const probe=await fetch('/healthz');
+    if (probe.ok&&(await probe.json()).mode==='local_demo') {
+      demo=await api('/demo/config');
+      Object.assign(demoNames,demo.accounts);
+    }
   } catch {}
   try {await refresh();}
   catch(error){
