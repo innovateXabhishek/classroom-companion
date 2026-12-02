@@ -31,7 +31,7 @@ export function localInput(value, now) {
 }
 
 export function parseDeadline(value, now) {
-  const phrase = String(value ?? '').trim();
+  const phrase = String(value ?? '').trim().replace(/\b(?:the )?day after(?: tomorrow)?\b/gi,'in 2 days');
   const matches = chrono.casual.parse(phrase, {instant: new Date(now), timezone: 330}, {forwardDate: true});
   const match = matches[0];
   if (matches.length !== 1 || !match || match.end || phrase.length - match.text.length > 8) return null;

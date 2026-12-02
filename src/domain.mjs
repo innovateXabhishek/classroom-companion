@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { check, textValue } from './errors.mjs';
 import { formatDue, HOUR, quietUntil } from './time.mjs';
 
@@ -94,7 +94,11 @@ export function createDomain(store, {clock = Date.now, appUrl = '', log = consol
     const role = body.role === 'teacher' ? 'teacher' : 'student';
     if (role === 'teacher') check(actor.roles.includes('coordinator'),403,'Only a coordinator can invite a teacher.');
     const cls = classroom(actor, classId, role === 'teacher' ? 'operations' : 'teacher');
-    return once(key, () => {
+    const secret = get("SELECT value FROM bot_meta WHERE key='invite_secret'")?.value;
+    const signingKey = secret || randomBytes(32).toString('hex');
+    if (!secret) run("INSERT OR IGNORE INTO bot_meta VALUES ('invite_secret',?)",signingKey);
+    const code = createHmac('sha256',signingKey).update(key).digest('base64url').slice(0,24);
+    const result = once(key, () => {
       let personId = Number(body.personId);
       if (personId) {
         check(get(`SELECT 1 FROM members m JOIN people p ON p.id=m.person_id
@@ -109,12 +113,12 @@ export function createDomain(store, {clock = Date.now, appUrl = '', log = consol
         run('INSERT INTO members VALUES (?,?,?)',cls.id,personId,role);
         if (role === 'teacher') run("INSERT INTO school_roles VALUES (?,'teacher')",personId);
       }
-      const code = randomBytes(15).toString('base64url');
       run('UPDATE invites SET revoked_at=? WHERE person_id=? AND used_at IS NULL AND revoked_at IS NULL',now(),personId);
       run('INSERT INTO invites(token_hash,class_id,person_id,role,expires) VALUES (?,?,?,?,?)',
         digest(code),cls.id,personId,role,now()+72*HOUR);
-      return {code, personId};
+      return {personId};
     });
+    return {...result,code};
   }
   function link(telegramId, token, key) {
     const code = textValue(token, 60, 'an invite code');
@@ -276,6 +280,20 @@ export function createDomain(store, {clock = Date.now, appUrl = '', log = consol
         LEFT JOIN people p ON p.id=e.actor LEFT JOIN assignments a ON a.id=e.assignment_id
         LEFT JOIN work w ON w.id=e.work_id WHERE e.class_id=? ORDER BY e.id DESC LIMIT 12`,cls.id)};
   }
+  function teachers(actor) {
+    check(actor.roles.includes('coordinator'),403,'Coordinator access is required.');
+    return all(`SELECT p.id,p.name,(p.telegram_id IS NOT NULL) AS linked FROM people p JOIN school_roles r
+      ON r.person_id=p.id AND r.role='teacher' WHERE p.school_id=? ORDER BY p.name`,actor.school_id);
+  }
+  function assignTeacher(actor,classId,teacherId,key) {
+    check(actor.roles.includes('coordinator'),403,'Coordinator access is required.');
+    const cls = classroom(actor,classId,'operations');
+    check(teachers(actor).some(t=>t.id===Number(teacherId)),403,missingContext);
+    return once(key,()=>{
+      run("INSERT OR IGNORE INTO members VALUES (?,?,'teacher')",cls.id,Number(teacherId));
+      return {id:Number(teacherId)};
+    });
+  }
   function operations(actor) {
     check(actor.roles.includes('coordinator'),403,'Coordinator access is required.');
     return all(`SELECT c.id,c.name,c.grade,
@@ -289,5 +307,5 @@ export function createDomain(store, {clock = Date.now, appUrl = '', log = consol
       });
   }
   return {store,now,emit,once,actorByTelegram,classroom,workFor,assignmentFor,activity,queue,attentionReason,
-    createClass,invite,link,publish,revise,progress,submit,review,workDetail,attachment,classesFor,studentWork,board,operations};
+    createClass,invite,link,publish,revise,progress,submit,review,workDetail,attachment,classesFor,studentWork,board,operations,teachers,assignTeacher};
 }
